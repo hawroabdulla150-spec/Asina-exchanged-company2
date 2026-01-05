@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ku">
+<head>
+<meta charset="UTF-8">
+<title>سیستەمی گۆڕینی دۆلار</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+<!-- Chart -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{font-family:system-ui;background:#f4f4f4;padding:15px}
+.box{max-width:520px;margin:auto;background:#fff;padding:15px;border-radius:10px}
+input,select,button{width:100%;padding:10px;margin:6px 0;font-size:16px}
+button{background:#4CAF50;color:#fff;border:none;border-radius:6px}
+.red{color:red;font-weight:bold}
+.green{color:green;font-weight:bold}
+table{width:100%;border-collapse:collapse;margin-top:15px}
+th,td{border:1px solid #ccc;padding:6px;text-align:center}
+.del{background:red;color:#fff;border:none;border-radius:5px;padding:4px}
+.hidden{display:none}
+</style>
+</head>
+
+<body>
+
+<!-- LOGIN -->
+<div class="box" id="loginBox">
+<h2>Login / Register</h2>
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Password">
+<button onclick="login()">Login</button>
+<button onclick="register()">Register</button>
+</div>
+
+<!-- APP -->
+<div class="box hidden" id="appBox">
+<h2>سیستەمی کرین / فرۆشتنی دۆلار</h2>
+
+<select id="type">
+<option value="buy">کرین</option>
+<option value="sell">فرۆشتن</option>
+</select>
+
+<input id="usd" type="number" placeholder="USD">
+<input id="rate" type="number" placeholder="نرخی 100$">
+
+<button onclick="addTrade()">تۆمارکردن</button>
+
+<h3>کۆی قازانج / زەرەر: <span id="total">0</span></h3>
+
+<canvas id="chart"></canvas>
+
+<table>
+<thead>
+<tr>
+<th>❌</th>
+<th>قازانج</th>
+<th>نرخ</th>
+<th>USD</th>
+<th>جۆر</th>
+<th>بەروار</th>
+</tr>
+</thead>
+<tbody id="list"></tbody>
+</table>
+
+<button onclick="logout()">Logout</button>
+</div>
+
+<script>
+// 🔥 Firebase Config
+const firebaseConfig = {
+  apiKey: "AIzaSyBJMmG_w76L_kxqZLhgiGhjOz8vOfwuaHM",
+  authDomain: "exchange-system-8e2ef.firebaseapp.com",
+  projectId: "exchange-system-8e2ef",
+  storageBucket: "exchange-system-8e2ef.firebasestorage.app",
+  messagingSenderId: "570937398776",
+  appId: "1:570937398776:web:83f3baeb2fde3c1068320d"
+};
+firebase.initializeApp(firebaseConfig);
+
+const auth=firebase.auth();
+const db=firebase.firestore();
+
+let uid=null;
+let trades=[];
+let chart=null;
+
+// AUTH
+function login(){
+ auth.signInWithEmailAndPassword(email.value,password.value)
+ .catch(e=>alert(e.message));
+}
+function register(){
+ auth.createUserWithEmailAndPassword(email.value,password.value)
+ .catch(e=>alert(e.message));
+}
+function logout(){auth.signOut();}
+
+auth.onAuthStateChanged(u=>{
+ if(u){
+  uid=u.uid;
+  loginBox.classList.add("hidden");
+  appBox.classList.remove("hidden");
+  load();
+ }else{
+  loginBox.classList.remove("hidden");
+  appBox.classList.add("hidden");
+ }
+});
+
+// ADD
+function addTrade(){
+ if(!usd.value||!rate.value) return alert("خانەکان پڕ بکە");
+ db.collection("users").doc(uid).collection("trades").add({
+  type:type.value,
+  usd:+usd.value,
+  rate:+rate.value,
+  date:new Date().toISOString()
+ });
+ usd.value=""; rate.value="";
+}
+
+// LOAD
+function load(){
+ db.collection("users").doc(uid).collection("trades")
+ .orderBy("date")
+ .onSnapshot(s=>{
+  trades=[];
+  s.forEach(d=>trades.push({...d.data(),id:d.id}));
+  calc();
+ });
+}
+
+// DELETE
+function del(id){
+ db.collection("users").doc(uid).collection("trades").doc(id).delete();
+}
+
+// FIFO CALC
+function calc(){
+ let stack=[];
+ let total=0;
+ list.innerHTML="";
+
+ trades.forEach(t=>{
+  let profit=0, remain=t.usd;
+  while(remain>0 && stack.length){
+   let p=stack[0];
+   let u=Math.min(p.usd,remain);
+   profit+=(t.type==="sell"?(t.rate-p.rate):(p.rate-t.rate))*(u/100);
+   p.usd-=u; remain-=u;
+   if(p.usd===0) stack.shift();
+  }
+  stack.push({usd:t.usd,rate:t.rate});
+  total+=profit;
+
+  list.innerHTML+=`
+  <tr>
+   <td><button class="del" onclick="del('${t.id}')">✖</button></td>
+   <td class="${profit<0?'red':'green'}">${profit.toLocaleString()}</td>
+   <td>${t.rate}</td>
+   <td>${t.usd}</td>
+   <td>${t.type==="buy"?"کرین":"فرۆشتن"}</td>
+   <td>${t.date.split("T")[0]}</td>
+  </tr>`;
+ });
+
+ document.getElementById("total").innerText=total.toLocaleString();
+ drawChart();
+}
+
+// CHART
+function drawChart(){
+ if(chart) chart.destroy();
+ chart=new Chart(document.getElementById("chart"),{
+  type:'line',
+  data:{
+   labels:trades.map(x=>x.date.split("T")[0]),
+   datasets:[{label:"Profit",data:trades.map(()=>0)}]
+  }
+ });
+}
+</script>
+
+</body>
+</html>
